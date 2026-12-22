@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Daily Shift Puzzle</title>
+<meta name="claude:search" content="A colour tile puzzle with levels and a daily challenge. Swipe rows and columns to match a target pattern, work around locked tiles, use hints and earn stars. A sliding, wrap-around logic game.">
+<style>
+:root{--bg:#eef0fb;--ink:#1d1b4c;--card:#fff;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#17153a;--ink:#eef0fb;--card:#27245a;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#17153a;--ink:#eef0fb;--card:#27245a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;text-align:center}
+main{max-width:360px;margin:auto;padding:14px;overflow:hidden}
+h1{font-size:1.5rem;margin:0}
+p{margin:8px 0}
+.g{display:grid;gap:6px;margin:auto}
+#goal{width:110px;gap:3px}
+#board{width:100%;touch-action:none;overflow:hidden;padding:5px}
+.t{aspect-ratio:1;min-width:0;border:0;border-radius:18%;display:grid;place-items:center;font-size:2rem;color:#1d1b4c;padding:0;box-shadow:inset 0 -5px #0003}
+#goal .t{font-size:.7rem;box-shadow:none}
+.t0{background:#ff6b6b}.t1{background:#4dabf7}.t2{background:#ffd43b}.t3{background:#69db7c}
+#board .ok{outline:3px solid var(--ink)}
+.lock{filter:saturate(.45);border:4px dashed #1d1b4c}
+.slide{animation:s .16s ease-out}
+.win{animation:w .5s 2}
+@keyframes s{from{transform:translate(var(--x),var(--y))}}
+@keyframes w{50%{transform:scale(1.12) rotate(6deg)}}
+@media(prefers-reduced-motion:reduce){.slide,.win{animation:none}}
+button.a{font:600 .95rem system-ui;background:var(--card);color:var(--ink);border:2px solid var(--ink);border-radius:10px;padding:8px 12px;margin:3px}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#msg{min-height:3em;font-weight:700;white-space:pre-line}
+</style>
+</head>
+<body>
+<main>
+<h1>Daily Shift Puzzle</h1>
+<p id="info"></p>
+<div class="g" id="goal" aria-label="Target pattern"></div>
+<p>Match the target above. Swipe to shift a row or column.<br>Outlined tiles are in place. Dashed tiles are locked.</p>
+<div class="g" id="board"></div>
+<p id="msg" role="status"></p>
+<button class="a" id="next" hidden>Next level</button>
+<button class="a" id="share" hidden>Share result</button>
+<div><button class="a" id="undo">Undo</button><button class="a" id="reset">Restart</button><button class="a" id="hint">Hint</button></div>
+<div><button class="a" id="mode"></button><button class="a" id="sound">Sound on</button></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const sym=["●","▲","■","◆"];
+const T3=["000111222","012012012","000121212","010212012"],T4=["0000111122223333","0123012301230123","0011001122332233"];
+const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+function shift(s,n,row,i,d){const g=[...s],x=[...Array(n).keys()].map(j=>row?n*i+j:i+n*j);x.forEach((p,j)=>g[p]=s[x[(j-d+n)%n]]);return g.join("")}
+const free=(n,lock,row,i)=>lock<0||(row?(lock/n|0):lock%n)!==i;
+function moves(s){const out=[];for(const row of[true,false])for(let i=0;i<n;i++)if(free(n,lock,row,i))for(const d of[1,-1])out.push({s:shift(s,n,row,i,d),row,i,d});return out}
+function rng(a){return()=>{a=(a+0x6D2B79F5)|0;let t=Math.imul(a^a>>>15,1|a);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296}}
+const now=new Date();
+const day=Math.round((Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())-Date.UTC(2026,11,22))/864e5)+1;
+let daily=false,level=get("shift-level",1),n,lock,goal,start,state,par,dist,history,hints,quiet=false,audio;
+function load(){
+ const r=rng(daily?day*7919:level*104729);
+ n=!daily&&level>8?4:3;
+ lock=(daily||level>4)?Math.floor(r()*n*n):-1;
+ const list=n===3?T3:T4;goal=list[Math.floor(r()*list.length)];
+ const want=daily?4:n===4?(level>14?4:3):level<3?level:level<7?3:4;
+ dist=new Map([[goal,0]]);
+ for(const [s,d] of dist)if(d<want)for(const m of moves(s))if(!dist.has(m.s))dist.set(m.s,d+1);
+ par=Math.max(...dist.values());
+ const pool=[...dist.keys()].filter(s=>dist.get(s)===par);
+ start=pool[Math.floor(r()*pool.length)];
+ $("info").textContent=(daily?"Daily #"+day:"Level "+level)+", par "+par;
+ $("mode").textContent=daily?"Back to levels":"Daily challenge";
+ reset();
+}
+function reset(){state=start;history=[];hints=0;draw()}
+const tiles=(s,big)=>[...s].map((c,i)=>`<button class="t t${c}${i===lock?" lock":""}${big&&c===goal[i]?" ok":""}" data-i="${i}" aria-label="${["Red","Blue","Yellow","Green"][c]}${i===lock?" locked":""}, row ${(i/n|0)+1}, column ${i%n+1}">${sym[c]}</button>`).join("");
+const stars=()=>"★".repeat(Math.max(1,(history.length<=par?3:history.length<=par+3?2:1)-hints));
+function draw(){
+ for(const id of["goal","board"])$(id).style.gridTemplateColumns=`repeat(${n},1fr)`;
+ $("goal").innerHTML=tiles(goal);$("board").innerHTML=tiles(state,true);
+ const won=state===goal;
+ $("msg").textContent=won?`${history.length<=par?"Perfect!":"Solved!"} ${stars()}\n${history.length} moves`:`Moves: ${history.length}`;
+ $("next").hidden=!(won&&!daily);$("share").hidden=!(won&&daily);
+}
+function beep(f,t=0){if(quiet)return;try{audio=audio||new AudioContext();const o=audio.createOscillator(),g=audio.createGain(),at=audio.currentTime+t;o.frequency.value=f;g.gain.setValueAtTime(.08,at);g.gain.exponentialRampToValueAtTime(.001,at+.15);o.connect(g).connect(audio.destination);o.start(at);o.stop(at+.15)}catch(e){}}
+function play(i,dx,dy){
+ if(state===goal)return;
+ const row=!!dx,line=row?i/n|0:i%n,d=dx||dy;
+ if(!free(n,lock,row,line)){$("msg").textContent="That line is locked";beep(110);return}
+ history.push(state);state=shift(state,n,row,line,d);draw();
+ [...$("board").children].forEach((el,k)=>{if((row?k/n|0:k%n)===line){el.style.setProperty("--x",row?-d*100+"%":"0");el.style.setProperty("--y",row?"0":-d*100+"%");el.classList.add("slide")}});
+ beep(280+40*[...state].filter((c,k)=>c===goal[k]).length);
+ if(state===goal){[523,659,784,1047].forEach((f,k)=>beep(f,.1+k*.1));setTimeout(()=>[...$("board").children].forEach(el=>el.className=el.className.replace("slide","win")),180)}
+ $("board").children[i].focus({preventScroll:true});
+}
+let from=null;
+$("board").onpointerdown=e=>{const t=e.target.closest(".t");if(t)from={i:+t.dataset.i,x:e.clientX,y:e.clientY}};
+onpointerup=e=>{if(!from)return;const x=e.clientX-from.x,y=e.clientY-from.y;if(Math.max(Math.abs(x),Math.abs(y))>20)Math.abs(x)>Math.abs(y)?play(from.i,Math.sign(x),0):play(from.i,0,Math.sign(y));from=null};
+onpointercancel=()=>from=null;
+$("board").onkeydown=e=>{const k={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(k){e.preventDefault();play(+e.target.dataset.i,...k)}};
+$("hint").onclick=()=>{
+ if(state===goal)return;
+ const m=moves(state).find(m=>dist.get(m.s)<(dist.get(state)??-1));
+ if(!m){$("msg").textContent="Too far off for a hint. Try Undo or Restart.";return}
+ hints=1;$("msg").textContent=`Move ${m.row?"row":"column"} ${m.i+1} ${m.row?(m.d>0?"right":"left"):(m.d>0?"down":"up")}`;
+};
+$("undo").onclick=()=>{if(history.length){state=history.pop();draw()}};
+$("reset").onclick=()=>{const h=hints;reset();hints=h};
+$("next").onclick=()=>{level++;put("shift-level",level);load()};
+$("mode").onclick=()=>{daily=!daily;load()};
+$("sound").onclick=()=>{quiet=!quiet;$("sound").textContent=quiet?"Sound off":"Sound on"};
+$("share").onclick=async()=>{
+ const text=`Daily Shift Puzzle #${day}\n${stars()} ${history.length} moves (par ${par})`+(location.protocol.startsWith("http")?"\n"+location.href:"");
+ try{await navigator.clipboard.writeText(text);$("msg").textContent="Result copied"}catch(e){$("msg").textContent="Copy this:\n"+text}
+};
+load();
+</script>
+</body>
+</html>
